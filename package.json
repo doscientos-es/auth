@@ -1,0 +1,22 @@
+{
+  "name": "@doscientos/auth",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Provider-neutral auth contracts with a Supabase adapter for Doscientos products.",
+  "license": "SEE LICENSE IN LICENSE",
+  "type": "module",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "build": "pnpm --filter @doscientos/auth-core build && pnpm --filter @doscientos/auth-supabase build",
+    "typecheck": "pnpm --filter @doscientos/auth-core typecheck && pnpm --filter @doscientos/auth-supabase typecheck",
+    "test": "vitest run",
+    "quality": "pnpm typecheck && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "@doscientos/auth-core": "workspace:*",
+    "@doscientos/auth-supabase": "workspace:*",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  },
+  "packageManager": "pnpm@9.15.2"
+}

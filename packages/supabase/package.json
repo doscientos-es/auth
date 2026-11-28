@@ -1,0 +1,39 @@
+{
+  "name": "@doscientos/auth-supabase",
+  "version": "0.1.0",
+  "description": "Supabase adapter for @doscientos/auth-core.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": { "type": "git", "url": "https://github.com/doscientos-es/auth" },
+  "type": "module",
+  "files": ["dist", "README.md"],
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js",
+      "require": "./dist/browser.cjs"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "import": "./dist/server.js",
+      "require": "./dist/server.cjs"
+    },
+    "./env": {
+      "types": "./dist/env.d.ts",
+      "import": "./dist/env.js",
+      "require": "./dist/env.cjs"
+    }
+  },
+  "scripts": { "build": "tsup", "typecheck": "tsc --noEmit" },
+  "publishConfig": { "access": "public" },
+  "dependencies": { "@doscientos/auth-core": "workspace:*" },
+  "peerDependencies": { "@supabase/supabase-js": ">=2.45.0" },
+  "devDependencies": { "@supabase/supabase-js": "^2.49.1", "tsup": "^8.3.0", "typescript": "^5.7.0" }
+}

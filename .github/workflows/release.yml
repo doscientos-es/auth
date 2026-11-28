@@ -1,0 +1,36 @@
+name: Release packages
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm quality
+      - name: Pack packages
+        run: |
+          mkdir -p "$RUNNER_TEMP/npm-packages"
+          pnpm --filter @doscientos/auth-core pack --pack-destination "$RUNNER_TEMP/npm-packages"
+          pnpm --filter @doscientos/auth-supabase pack --pack-destination "$RUNNER_TEMP/npm-packages"
+      - name: Publish auth-core
+        run: npm publish "$(find "$RUNNER_TEMP/npm-packages" -name 'doscientos-auth-core-*.tgz' -print -quit)" --access public
+      - name: Publish auth-supabase
+        run: npm publish "$(find "$RUNNER_TEMP/npm-packages" -name 'doscientos-auth-supabase-*.tgz' -print -quit)" --access public

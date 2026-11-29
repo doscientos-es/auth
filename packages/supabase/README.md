@@ -13,6 +13,10 @@ const session = await auth.getSession()
 const token = await auth.getAccessToken()
 ```
 
-The application still creates the browser/server Supabase client because cookies and SSR are framework-specific. The adapter owns the repeated auth calls and maps Supabase users/sessions to the shared types.
+For SSR, use `createBrowserClient` and `createServerClient` from `@supabase/ssr` with matching cookie settings, then inject each client into the adapter. The browser-only convenience factory uses local storage and is not the browser half of cookie-based SSR. See the [Next.js integration guide](https://github.com/doscientos-es/auth/blob/main/examples/next-app-router.md) for cookies, OAuth/PKCE, password recovery, renewal and server-side protection.
+
+Use `getUser()` for verified identity; `getSession()` reads the stored session and is not an authorization check. Missing sessions yield `null` and an empty membership list; other Auth and PostgREST errors propagate.
+
+Multi-company configurations require `organizationIdColumn` and an explicit organization ID for `getMembership(id)` and `getContext(id)`. Single-company configurations that set an ID require the column too. Always enforce access with server-side authorization and Supabase RLS.
 
 `@doscientos/auth-supabase/server` contains service-role helpers and must never be imported into browser code.

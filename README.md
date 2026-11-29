@@ -10,7 +10,7 @@ Provider-neutral authentication contracts with a Supabase adapter.
 
 The application depends on the core contract, not directly on Supabase. Replacing Supabase with Clerk or a future Doscientos OAuth server means replacing the adapter, not the app's auth calls.
 
-## Browser: Vite, TanStack or a client component
+## Browser-only apps: Vite or TanStack Router without SSR
 
 ```ts
 import { createSupabaseBrowserAuth } from '@doscientos/auth-supabase/browser'
@@ -23,21 +23,13 @@ export const { client: supabase, auth } = createSupabaseBrowserAuth({
 
 Defaults enable persistent sessions, automatic refresh, PKCE and Supabase's cross-tab session synchronisation. Keep this client as a singleton per browser app. A login, logout or refresh in one tab is observed by the other tabs using the same origin and storage key.
 
-For Next, replace the `import.meta.env` names with `process.env.NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+This convenience factory stores the session in the browser. Do not pair it with a cookie-based SSR server client.
 
-## Server: Next, TanStack server functions or Edge Functions
+## SSR: Next.js, TanStack Start or another framework
 
-The application creates its framework-specific SSR client (usually with `@supabase/ssr`) and passes it to the adapter:
+Use `createBrowserClient` and `createServerClient` from `@supabase/ssr` with the same Supabase project and cookie settings. Pass the browser client to `createSupabaseAuth(client)` and the request-scoped server client to `createSupabaseServerAuth(client)`. The app owns cookie reads, cookie writes and cache headers. See the [Next.js App Router example](./examples/next-app-router.md) for OAuth/PKCE, recovery, renewal and authenticated server routes.
 
-```ts
-import { createSupabaseServerAuth } from '@doscientos/auth-supabase/server'
-
-const auth = createSupabaseServerAuth(serverSupabaseClient)
-const user = await auth.getUser()
-const token = await auth.getAccessToken()
-```
-
-The package does not create cookies because cookie handling belongs to the framework adapter. The public API remains the same.
+Use `auth.getUser()` to verify identity on the server, not the session or access token returned by local storage/cookies. A known missing-session state returns `null` for identity, session or refresh and an empty membership list; other provider and database errors still propagate. RLS and server-side authorization remain required.
 
 ## Common auth API
 
@@ -76,7 +68,7 @@ NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 ```
 
-Server-only admin operations additionally require `SUPABASE_SERVICE_ROLE_KEY`; never prefix it with `VITE_` or `NEXT_PUBLIC_`.
+Server-only admin operations need a Supabase secret key (or a legacy `service_role` key). Never prefix an admin credential with `VITE_` or `NEXT_PUBLIC_`. Use the publishable key and the user’s session for normal application requests.
 
 ## Typed roles and permissions
 
@@ -97,14 +89,14 @@ access.can(context, 'members.invite')
 access.require(context, 'billing.manage')
 ```
 
-Invalid roles and permissions fail at compile time and autocomplete works throughout the application.
+Invalid roles and permissions fail at compile time and autocomplete works throughout the application. `access.can()` checks role defaults plus explicit grants. The standalone `hasExplicitPermission()` (formerly called `can()`) and `requirePermission()` check only explicit grants. The old standalone name remains as a deprecated alias with unchanged behavior.
 
 ## Single company and Menoslios multi-company
 
 The same membership contract supports both:
 
 ```ts
-const access = createSupabaseOrganizationAccess< Role, Permission >(supabase, {
+const access = createSupabaseOrganizationAccess<Role, Permission>(supabase, {
   mode: 'single',
   organizationId: 'doscientos',
   table: 'team_members',
@@ -112,7 +104,9 @@ const access = createSupabaseOrganizationAccess< Role, Permission >(supabase, {
 })
 ```
 
-Menoslios uses `mode: 'multi'` and calls `listMemberships()` / `getMembership(companyId)`. Normal applications use one organization and never need an organization switcher.
+In single mode, passing `organizationId` requires `organizationIdColumn` so the adapter can filter by the real company ID in the database. Omitting the column is reserved for genuinely single-company tables without an organization column; those use the synthetic ID `default`.
+
+Menos Líos uses `mode: 'multi'` and must specify `organizationIdColumn`. Use `listMemberships()` to populate the switcher, then pass the selected ID to `getMembership(companyId)` or `getContext(companyId)`. Without a selection, or if the matching rows are ambiguous, the adapter returns `null` rather than inferring access. Do not pass a fixed `organizationId` when constructing a multi-company adapter.
 
 ## Server-only invitations
 

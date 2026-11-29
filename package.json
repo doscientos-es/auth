@@ -5,7 +5,9 @@
   "description": "Provider-neutral auth contracts with a Supabase adapter for Doscientos products.",
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "build": "pnpm --filter @doscientos/auth-core build && pnpm --filter @doscientos/auth-supabase build",
     "typecheck": "pnpm --filter @doscientos/auth-core typecheck && pnpm --filter @doscientos/auth-supabase typecheck",
@@ -15,6 +17,7 @@
   "devDependencies": {
     "@doscientos/auth-core": "workspace:*",
     "@doscientos/auth-supabase": "workspace:*",
+    "@doscientos/changelog": "0.1.4",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"
   },

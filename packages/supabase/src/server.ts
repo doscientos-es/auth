@@ -1,10 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+
 import { createSupabaseAuth, type SupabaseAuthOptions } from './index.js'
 
 export type InvitationOptions = { redirectTo: string; data?: Record<string, unknown> }
 
 /** Accepts a framework-specific SSR client (Next, TanStack server, API route or Edge Function). */
-export function createSupabaseServerAuth(client: SupabaseClient, options: SupabaseAuthOptions = {}) {
+export function createSupabaseServerAuth(
+  client: SupabaseClient,
+  options: SupabaseAuthOptions = {},
+) {
   return createSupabaseAuth(client, options)
 }
 
@@ -29,5 +33,15 @@ export function createSupabaseAdminAuth(adminClient: SupabaseClient) {
 }
 
 export function safeNextPath(raw: string | null | undefined, fallback = '/'): string {
-  return raw && raw.startsWith('/') && !raw.startsWith('//') ? raw : fallback
+  const isSafe = (path: string | null | undefined): path is string => {
+    if (
+      !path ||
+      !path.startsWith('/') ||
+      path.startsWith('//') ||
+      /[\u0000-\u001f\u007f\\]/.test(path)
+    )
+      return false
+    return new URL(path, 'https://auth.invalid').origin === 'https://auth.invalid'
+  }
+  return isSafe(raw) ? raw : isSafe(fallback) ? fallback : '/'
 }

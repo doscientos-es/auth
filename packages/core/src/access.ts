@@ -1,8 +1,17 @@
-import type { AccessContext, AccessDefinition, PermissionMap, PermissionOf, RoleOf } from './types.js'
+import type {
+  AccessContext,
+  AccessDefinition,
+  PermissionMap,
+  PermissionOf,
+  RoleOf,
+} from './types.js'
 
 export class AuthorizationError<TPermission extends string = string> extends Error {
   readonly code = 'FORBIDDEN'
-  constructor(readonly permission: TPermission, message = 'No tienes permisos para realizar esta acción.') {
+  constructor(
+    readonly permission: TPermission,
+    message = 'No tienes permisos para realizar esta acción.',
+  ) {
     super(message)
     this.name = 'AuthorizationError'
   }
@@ -16,7 +25,8 @@ export function defineAccessControl<const T extends AccessDefinition>(roles: T) 
   const permissionsFor = (role: TRole): readonly TPermission[] => permissionsByRole[role] ?? []
   const can = (context: AccessContext<TRole, TPermission>, permission: TPermission): boolean =>
     context.permissions.includes(permission) || permissionsFor(context.role).includes(permission)
-  const hasRole = (context: AccessContext<TRole, TPermission>, role: TRole): boolean => context.role === role
+  const hasRole = (context: AccessContext<TRole, TPermission>, role: TRole): boolean =>
+    context.role === role
 
   return {
     roles,
@@ -31,16 +41,21 @@ export function defineAccessControl<const T extends AccessDefinition>(roles: T) 
 
 export type AccessControl<T extends AccessDefinition> = ReturnType<typeof defineAccessControl<T>>
 
-export function can<TRole extends string, TPermission extends string>(
+/** Checks explicit permissions only; it does not apply permissions granted by a role. */
+export function hasExplicitPermission<TRole extends string, TPermission extends string>(
   context: AccessContext<TRole, TPermission> | null | undefined,
   permission: TPermission,
 ): boolean {
   return Boolean(context?.permissions.includes(permission))
 }
 
+/** @deprecated Use hasExplicitPermission, or defineAccessControl(...).can to include role permissions. */
+export const can = hasExplicitPermission
+
+/** Requires an explicit permission; it does not apply permissions granted by a role. */
 export function requirePermission<TRole extends string, TPermission extends string>(
   context: AccessContext<TRole, TPermission> | null | undefined,
   permission: TPermission,
 ): void {
-  if (!can(context, permission)) throw new AuthorizationError(permission)
+  if (!hasExplicitPermission(context, permission)) throw new AuthorizationError(permission)
 }

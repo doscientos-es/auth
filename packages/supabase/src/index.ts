@@ -1,7 +1,21 @@
 import type {
+  AuthAssurance,
+  AuthChallengeOptions,
+  AuthErrorCode,
+  AuthFactorStatus,
+  AuthFactorType,
+  AuthMfaChallenge,
+  AuthMfaEnrollInput,
+  AuthMfaEnrollFactorType,
+  AuthMfaEnrollment,
+  AuthMfaFactor,
+  AuthMfaProvider,
+  AuthOtpSignInInput,
+  AuthOtpVerificationInput,
   AuthProvider,
   AuthSession,
   AuthUser,
+  AuthAssuranceLevel,
   Credentials,
   OAuthOptions,
   Unsubscribe,
@@ -10,6 +24,7 @@ import type {
   OrganizationMode,
   AccessContext,
 } from '@doscientos/auth-core'
+import { AuthError } from '@doscientos/auth-core'
 import {
   isAuthError,
   type AuthChangeEvent,
@@ -22,6 +37,59 @@ import {
 export type SupabaseAuthOptions = {
   displayNameMetadataKeys?: string[]
   avatarMetadataKeys?: string[]
+}
+
+const AUTH_ERROR_CODES: Record<string, AuthErrorCode> = {
+  invalid_credentials: 'invalid_credentials',
+  email_not_confirmed: 'email_not_confirmed',
+  user_already_exists: 'user_already_exists',
+  weak_password: 'weak_password',
+  captcha_failed: 'captcha_failed',
+  over_request_rate_limit: 'rate_limited',
+  over_email_send_rate_limit: 'rate_limited',
+  over_sms_send_rate_limit: 'rate_limited',
+  otp_expired: 'invalid_otp',
+  otp_disabled: 'invalid_otp',
+  invalid_otp: 'invalid_otp',
+  factor_not_found: 'factor_not_found',
+  session_expired: 'session_expired',
+  session_not_found: 'session_expired',
+}
+
+function asAuthError(error: unknown, operation: string): AuthError {
+  if (error instanceof AuthError) return error
+  const details = error && typeof error === 'object' ? (error as Record<string, unknown>) : {}
+  const providerCode = typeof details.code === 'string' ? details.code : ''
+  const status = typeof details.status === 'number' ? details.status : undefined
+  const code =
+    AUTH_ERROR_CODES[providerCode] ??
+    (status === 429
+      ? 'rate_limited'
+      : error instanceof TypeError
+        ? 'network_error'
+        : 'provider_error')
+  return new AuthError(code, operation, { cause: error })
+}
+
+async function runAuthOperation<T>(operation: string, action: () => Promise<T>): Promise<T> {
+  try {
+    return await action()
+  } catch (error) {
+    throw asAuthError(error, operation)
+  }
+}
+
+function assertNoAuthError(error: unknown, operation: string): void {
+  if (error) throw asAuthError(error, operation)
+}
+
+function requireAuthData<T>(data: T | null, operation: string): T {
+  if (data === null) throw new AuthError('unexpected_response', operation)
+  return data
+}
+
+function mapAssuranceLevel(level: string | null): AuthAssuranceLevel | null {
+  return level === 'aal1' || level === 'aal2' ? level : null
 }
 
 export type SupabaseMembershipOptions<
@@ -44,7 +112,7 @@ export type SupabaseMembershipOptions<
 export function createSupabaseAuth(
   client: SupabaseClient,
   options: SupabaseAuthOptions = {},
-): AuthProvider {
+): AuthProvider & { mfa: AuthMfaProvider } {
   const mapUser = (user: User): AuthUser => ({
     id: user.id,
     email: user.email ?? null,
@@ -64,11 +132,13 @@ export function createSupabaseAuth(
     expiresAt: session.expires_at ? new Date(session.expires_at * 1000) : null,
   })
 
-  const getSession = async () => {
-    const { data, error } = await client.auth.getSession()
-    if (error) throw error
-    return data.session ? mapSession(data.session) : null
-  }
+  const mfa = createSupabaseMfa(client)
+  const getSession = () =>
+    runAuthOperation('get_session', async () => {
+      const { data, error } = await client.auth.getSession()
+      assertNoAuthError(error, 'get_session')
+      return data.session ? mapSession(data.session) : null
+    })
 
   return {
     async getSession() {
@@ -82,34 +152,82 @@ export function createSupabaseAuth(
       return (await getSession())?.accessToken ?? null
     },
     async refreshSession() {
-      const { data, error } = await client.auth.refreshSession()
-      if (error) throw error
-      return data.session ? mapSession(data.session) : null
+      return runAuthOperation('refresh_session', async () => {
+        const { data, error } = await client.auth.refreshSession()
+        assertNoAuthError(error, 'refresh_session')
+        return data.session ? mapSession(data.session) : null
+      })
     },
     async signIn(credentials: Credentials) {
-      const { data, error } = await client.auth.signInWithPassword(credentials)
-      if (error) throw error
-      if (!data.session) throw new Error('Supabase no devolvió una sesión después del login.')
-      return mapSession(data.session)
+      return runAuthOperation('sign_in', async () => {
+        const { email, password, captchaToken } = credentials
+        const { data, error } = await client.auth.signInWithPassword({
+          email,
+          password,
+          ...(captchaToken ? { options: { captchaToken } } : {}),
+        })
+        assertNoAuthError(error, 'sign_in')
+        if (!data.session) throw new AuthError('unexpected_response', 'sign_in')
+        return mapSession(data.session)
+      })
+    },
+    async signInWithOtp(input: AuthOtpSignInInput) {
+      return runAuthOperation('sign_in_with_otp', async () => {
+        const { email, phone, redirectTo, shouldCreateUser, metadata, captchaToken } = input
+        const commonOptions = {
+          ...(shouldCreateUser !== undefined ? { shouldCreateUser } : {}),
+          ...(metadata ? { data: metadata } : {}),
+          ...(captchaToken ? { captchaToken } : {}),
+        }
+        const { error } = email
+          ? await client.auth.signInWithOtp({
+              email,
+              options: { ...commonOptions, ...(redirectTo ? { emailRedirectTo: redirectTo } : {}) },
+            })
+          : await client.auth.signInWithOtp({ phone: phone!, options: commonOptions })
+        assertNoAuthError(error, 'sign_in_with_otp')
+      })
+    },
+    async verifyOtp(input: AuthOtpVerificationInput) {
+      return runAuthOperation('verify_otp', async () => {
+        const { data, error } = await client.auth.verifyOtp(input)
+        assertNoAuthError(error, 'verify_otp')
+        return data.session ? mapSession(data.session) : null
+      })
     },
     async signInWithOAuth(options: OAuthOptions) {
-      const { error } = await client.auth.signInWithOAuth({
-        provider: (options.provider ?? 'google') as Provider,
-        options: { redirectTo: options.redirectTo, queryParams: options.queryParams },
+      return runAuthOperation('sign_in_with_oauth', async () => {
+        const { error } = await client.auth.signInWithOAuth({
+          provider: (options.provider ?? 'google') as Provider,
+          options: { redirectTo: options.redirectTo, queryParams: options.queryParams },
+        })
+        assertNoAuthError(error, 'sign_in_with_oauth')
       })
-      if (error) throw error
     },
     async signOut() {
-      const { error } = await client.auth.signOut()
-      if (error) throw error
+      return runAuthOperation('sign_out', async () => {
+        const { error } = await client.auth.signOut()
+        assertNoAuthError(error, 'sign_out')
+      })
     },
-    async requestPasswordReset(email: string, redirectTo: string) {
-      const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo })
-      if (error) throw error
+    async requestPasswordReset(
+      email: string,
+      redirectTo: string,
+      challengeOptions: AuthChallengeOptions = {},
+    ) {
+      return runAuthOperation('request_password_reset', async () => {
+        const { error } = await client.auth.resetPasswordForEmail(email, {
+          redirectTo,
+          ...(challengeOptions.captchaToken ? { captchaToken: challengeOptions.captchaToken } : {}),
+        })
+        assertNoAuthError(error, 'request_password_reset')
+      })
     },
     async updatePassword(password: string) {
-      const { error } = await client.auth.updateUser({ password })
-      if (error) throw error
+      return runAuthOperation('update_password', async () => {
+        const { error } = await client.auth.updateUser({ password })
+        assertNoAuthError(error, 'update_password')
+      })
     },
     onAuthStateChange(callback) {
       let active = true
@@ -121,6 +239,110 @@ export function createSupabaseAuth(
         data.subscription.unsubscribe()
       }
       return unsubscribe
+    },
+    mfa,
+  }
+}
+
+export function createSupabaseMfa(client: SupabaseClient): AuthMfaProvider {
+  const mapFactor = (factor: {
+    id: string
+    factor_type: AuthFactorType
+    status: AuthFactorStatus
+    friendly_name?: string | null
+  }): AuthMfaFactor => ({
+    id: factor.id,
+    factorType: factor.factor_type,
+    status: factor.status,
+    friendlyName: factor.friendly_name ?? null,
+  })
+
+  const mapEnrollment = (data: {
+    id: string
+    type: AuthMfaEnrollFactorType
+    friendly_name?: string | null
+    totp?: { qr_code: string; secret: string; uri: string }
+  }): AuthMfaEnrollment => ({
+    factor: mapFactor({
+      id: data.id,
+      factor_type: data.type,
+      status: 'unverified',
+      friendly_name: data.friendly_name,
+    }),
+    qrCode: data.totp?.qr_code ?? null,
+    secret: data.totp?.secret ?? null,
+    uri: data.totp?.uri ?? null,
+  })
+
+  return {
+    async listFactors() {
+      return runAuthOperation('mfa_list_factors', async () => {
+        const { data, error } = await client.auth.mfa.listFactors()
+        assertNoAuthError(error, 'mfa_list_factors')
+        return requireAuthData(data, 'mfa_list_factors').all.map(mapFactor)
+      })
+    },
+    async enroll(input: AuthMfaEnrollInput = {}) {
+      return runAuthOperation('mfa_enroll', async () => {
+        const factorType = input.factorType ?? 'totp'
+        if (factorType === 'phone') {
+          if (!input.phone?.trim()) throw new AuthError('invalid_input', 'mfa_enroll')
+          const { data, error } = await client.auth.mfa.enroll({
+            factorType: 'phone',
+            phone: input.phone,
+            friendlyName: input.friendlyName,
+          })
+          assertNoAuthError(error, 'mfa_enroll')
+          return mapEnrollment(requireAuthData(data, 'mfa_enroll'))
+        }
+        const { data, error } = await client.auth.mfa.enroll({
+          factorType: 'totp',
+          issuer: input.issuer,
+          friendlyName: input.friendlyName,
+        })
+        assertNoAuthError(error, 'mfa_enroll')
+        return mapEnrollment(requireAuthData(data, 'mfa_enroll'))
+      })
+    },
+    async challenge(factorId: string): Promise<AuthMfaChallenge> {
+      return runAuthOperation('mfa_challenge', async () => {
+        const { data, error } = await client.auth.mfa.challenge({ factorId })
+        assertNoAuthError(error, 'mfa_challenge')
+        const challenge = requireAuthData(data, 'mfa_challenge')
+        return {
+          id: challenge.id,
+          expiresAt: challenge.expires_at ? new Date(challenge.expires_at) : null,
+        }
+      })
+    },
+    async verify({ factorId, challengeId, code }) {
+      return runAuthOperation('mfa_verify', async () => {
+        const { error } = await client.auth.mfa.verify({ factorId, challengeId, code })
+        assertNoAuthError(error, 'mfa_verify')
+      })
+    },
+    async challengeAndVerify({ factorId, code }) {
+      return runAuthOperation('mfa_challenge_and_verify', async () => {
+        const { error } = await client.auth.mfa.challengeAndVerify({ factorId, code })
+        assertNoAuthError(error, 'mfa_challenge_and_verify')
+      })
+    },
+    async unenroll(factorId: string) {
+      return runAuthOperation('mfa_unenroll', async () => {
+        const { error } = await client.auth.mfa.unenroll({ factorId })
+        assertNoAuthError(error, 'mfa_unenroll')
+      })
+    },
+    async getAssurance(): Promise<AuthAssurance> {
+      return runAuthOperation('mfa_get_assurance', async () => {
+        const { data, error } = await client.auth.mfa.getAuthenticatorAssuranceLevel()
+        assertNoAuthError(error, 'mfa_get_assurance')
+        const assurance = requireAuthData(data, 'mfa_get_assurance')
+        return {
+          currentLevel: mapAssuranceLevel(assurance.currentLevel),
+          nextLevel: mapAssuranceLevel(assurance.nextLevel),
+        }
+      })
     },
   }
 }
@@ -268,11 +490,14 @@ function normalizeMembership<TRole extends string, TPermission extends string>(
 async function getCurrentUser(client: SupabaseClient): Promise<User | null> {
   try {
     const { data, error } = await client.auth.getUser()
-    if (error) throw error
+    if (error) {
+      if (isAuthError(error) && error.name === 'AuthSessionMissingError') return null
+      throw asAuthError(error, 'get_user')
+    }
     return data.user ?? null
   } catch (error) {
     if (isAuthError(error) && error.name === 'AuthSessionMissingError') return null
-    throw error
+    throw asAuthError(error, 'get_user')
   }
 }
 
@@ -283,9 +508,25 @@ function firstMetadataString(metadata: Record<string, unknown>, keys: string[]):
 }
 
 export type {
+  AuthAssurance,
+  AuthAssuranceLevel,
+  AuthChallengeOptions,
+  AuthErrorCode,
+  AuthFactorStatus,
+  AuthFactorType,
+  AuthMfaChallenge,
+  AuthMfaEnrollInput,
+  AuthMfaEnrollFactorType,
+  AuthMfaEnrollment,
+  AuthMfaFactor,
+  AuthMfaProvider,
+  AuthOtpSignInInput,
+  AuthOtpVerificationInput,
+  AuthOtpVerificationType,
   AuthProvider,
   AuthSession,
   AuthUser,
   Credentials,
   OAuthOptions,
 } from '@doscientos/auth-core'
+export { AuthError } from '@doscientos/auth-core'

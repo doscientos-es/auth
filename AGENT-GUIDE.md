@@ -5,7 +5,7 @@ Use this repository for authentication and workspace access in React + Supabase 
 ## Choose the entrypoint
 
 - Provider-neutral contracts and typed access control: `@doscientos/auth-core`.
-- Browser Supabase client: `@doscientos/auth-supabase/browser`.
+- Browser-only Supabase client: `@doscientos/auth-supabase/browser`.
 - Server-safe Supabase operations: `@doscientos/auth-supabase` or `/server`.
 - Environment parsing: `@doscientos/auth-supabase/env`.
 
@@ -19,4 +19,4 @@ Use this repository for authentication and workspace access in React + Supabase 
 
 ## Application adapters
 
-Each app owns its Supabase client creation, SSR cookie adapter, callback route, router and query cache. The adapters own Supabase-specific calls and data normalization; `auth-core` owns the stable contracts and pure authorization helpers.
+Each app owns its Supabase client creation, SSR cookie adapter, callback route, router and query cache. In SSR use matching cookie-based browser/server clients and inject them into the adapters; see the [Next.js example](./examples/next-app-router.md). The adapters own Supabase-specific calls and data normalization; `auth-core` owns the stable contracts and pure authorization helpers.

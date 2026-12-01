@@ -52,7 +52,7 @@ describe('organization access', () => {
   })
 
   it('retains actual organization IDs in multi mode, even with a default organization', async () => {
-    const { client } = mockClient([member('company-b', 'admin')])
+    const { client, query } = mockClient([member('company-b', 'admin')])
     const access = createSupabaseOrganizationAccess(client as never, {
       mode: 'multi',
       organizationId: 'company-a',
@@ -64,6 +64,7 @@ describe('organization access', () => {
       organizationId: 'company-b',
       role: 'admin',
     })
+    expect(query.eq).toHaveBeenLastCalledWith('company_id', 'company-b')
     await expect(access.listMemberships()).resolves.toMatchObject([{ organizationId: 'company-b' }])
   })
 

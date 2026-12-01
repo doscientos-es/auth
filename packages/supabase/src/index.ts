@@ -377,7 +377,7 @@ export function createSupabaseOrganizationAccess<
     throw new Error('organizationIdColumn es obligatorio en modo multiempresa.')
   }
 
-  async function listMemberships() {
+  async function readMemberships(organizationId?: string) {
     const user = await getCurrentUser(client)
     if (!user) return []
     const select = config.organizationSelect ? `*, ${config.organizationSelect}` : '*'
@@ -386,8 +386,8 @@ export function createSupabaseOrganizationAccess<
       .select(select)
       .eq(config.userIdColumn, user.id)
       .eq(config.statusColumn, 'active')
-    if (config.mode === 'single' && config.organizationId && config.organizationIdColumn) {
-      query = query.eq(config.organizationIdColumn, config.organizationId)
+    if (organizationId && config.organizationIdColumn) {
+      query = query.eq(config.organizationIdColumn, organizationId)
     }
     const { data, error } = await query
     if (error) throw error
@@ -401,13 +401,17 @@ export function createSupabaseOrganizationAccess<
     )
   }
 
+  const singleOrganizationId = config.mode === 'single' ? config.organizationId : undefined
+  const listMemberships = () => readMemberships(singleOrganizationId)
+
   const getMembership = async (organizationId = config.organizationId) => {
     if (!organizationId && config.mode === 'multi') {
       throw new Error(
         'organizationId es obligatorio al consultar una membresía en modo multiempresa.',
       )
     }
-    const memberships = await listMemberships()
+    if (singleOrganizationId && organizationId !== singleOrganizationId) return null
+    const memberships = await readMemberships(organizationId)
     if (!organizationId) {
       if (memberships.length > 1)
         throw new Error(

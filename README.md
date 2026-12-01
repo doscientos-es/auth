@@ -29,7 +29,7 @@ This factory stores sessions in browser storage. Do not combine it with a cookie
 
 For SSR, use `@supabase/ssr` on **both** sides so the browser and server share the session through cookies. The application owns cookie handling and refresh; see the [Supabase SSR setup](https://supabase.com/docs/guides/auth/server-side/creating-a-client) for the framework-specific server client and refresh middleware/proxy. Create a server client per request, never a global user-specific server client.
 
-In a Next client component, wrap the browser client rather than using `createSupabaseBrowserAuth`:
+See the [Next.js App Router example](./examples/next-app-router.md) for a complete login, recovery, and protected route flow. In a Next client component, wrap the browser client rather than using `createSupabaseBrowserAuth`:
 
 ```ts
 import { createBrowserClient } from '@supabase/ssr'

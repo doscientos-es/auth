@@ -1,36 +1,57 @@
-name: Release packages
+name: Publish packages
 
 on:
   push:
-    tags:
-      - 'v*.*.*'
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: Prepared release commit (leave blank to retry current main)
+        required: false
+        type: string
 
 permissions:
   contents: read
-  id-token: write
+
+concurrency:
+  group: publish-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  prepare:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.actor != 'github-actions[bot]' && vars.NPM_WORKSPACE_RELEASE == 'enabled'
     runs-on: ubuntu-latest
-    environment: npm
+    permissions:
+      contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
         with:
-          version: 9.15.2
-      - uses: actions/setup-node@v4
+          fetch-depth: 0
+      - uses: doscientos-es/actions/npm-auto-release/workspace@bee08be9806fe4b796287541d64984fc5dca982b # workspace release v1
         with:
-          node-version: 24
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm quality
-      - name: Pack packages
-        run: |
-          mkdir -p "$RUNNER_TEMP/npm-packages"
-          pnpm --filter @doscientos/auth-core pack --pack-destination "$RUNNER_TEMP/npm-packages"
-          pnpm --filter @doscientos/auth-supabase pack --pack-destination "$RUNNER_TEMP/npm-packages"
-      - name: Publish auth-core
-        run: npm publish "$(find "$RUNNER_TEMP/npm-packages" -name 'doscientos-auth-core-*.tgz' -print -quit)" --access public
-      - name: Publish auth-supabase
-        run: npm publish "$(find "$RUNNER_TEMP/npm-packages" -name 'doscientos-auth-supabase-*.tgz' -print -quit)" --access public
+          mode: prepare
+          check-command: pnpm quality
+          packages: |
+            packages/core
+            packages/supabase
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.NPM_WORKSPACE_RELEASE == 'enabled'
+    runs-on: ubuntu-latest
+    environment: npm-production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: doscientos-es/actions/npm-auto-release/workspace@bee08be9806fe4b796287541d64984fc5dca982b # workspace release v1
+        with:
+          mode: publish
+          expected-sha: ${{ inputs.expected_sha }}
+          check-command: pnpm quality
+          packages: |
+            packages/core
+            packages/supabase

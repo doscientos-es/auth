@@ -23,4 +23,6 @@ access.require(context, 'billing.manage')
 
 TypeScript autocomplete and invalid role/permission errors come from the literal definition.
 
-`access.can()` (and `access.require()`) evaluates both the role's defaults and explicit grants in the context. Use the standalone `hasExplicitPermission(context, permission)` or `requirePermission(context, permission)` when you want grants only. The former standalone `can()` remains a deprecated alias, with no behavior change.
+## Authentication capabilities
+
+`AuthProvider` describes the common session and password-auth flows. Passwordless OTP (`signInWithOtp` and `verifyOtp`) and MFA (`mfa`) are optional capabilities so providers that do not support them remain compatible. Implementations can expose a stable `AuthError` with an operation and provider-neutral code; provider-specific details belong in `cause`.

@@ -10,7 +10,7 @@ Provider-neutral authentication contracts with a Supabase adapter.
 
 The application depends on the core contract, not directly on Supabase. Replacing Supabase with Clerk or a future Doscientos OAuth server means replacing the adapter, not the app's auth calls.
 
-## Browser-only apps: Vite or TanStack Router without SSR
+## Browser-only apps: Vite or a client-side TanStack app
 
 ```ts
 import { createSupabaseBrowserAuth } from '@doscientos/auth-supabase/browser'
@@ -23,13 +23,77 @@ export const { client: supabase, auth } = createSupabaseBrowserAuth({
 
 Defaults enable persistent sessions, automatic refresh, PKCE and Supabase's cross-tab session synchronisation. Keep this client as a singleton per browser app. A login, logout or refresh in one tab is observed by the other tabs using the same origin and storage key.
 
-This convenience factory stores the session in the browser. Do not pair it with a cookie-based SSR server client.
+This factory stores sessions in browser storage. Do not combine it with a cookie-based SSR client: the server cannot read that session.
 
-## SSR: Next.js, TanStack Start or another framework
+## Server: Next, TanStack server functions or Edge Functions
 
-Use `createBrowserClient` and `createServerClient` from `@supabase/ssr` with the same Supabase project and cookie settings. Pass the browser client to `createSupabaseAuth(client)` and the request-scoped server client to `createSupabaseServerAuth(client)`. The app owns cookie reads, cookie writes and cache headers. See the [Next.js App Router example](./examples/next-app-router.md) for OAuth/PKCE, recovery, renewal and authenticated server routes.
+For SSR, use `@supabase/ssr` on **both** sides so the browser and server share the session through cookies. The application owns cookie handling and refresh; see the [Supabase SSR setup](https://supabase.com/docs/guides/auth/server-side/creating-a-client) for the framework-specific server client and refresh middleware/proxy. Create a server client per request, never a global user-specific server client.
 
-Use `auth.getUser()` to verify identity on the server, not the session or access token returned by local storage/cookies. A known missing-session state returns `null` for identity, session or refresh and an empty membership list; other provider and database errors still propagate. RLS and server-side authorization remain required.
+See the [Next.js App Router example](./examples/next-app-router.md) for a complete login, recovery, and protected route flow. In a Next client component, wrap the browser client rather than using `createSupabaseBrowserAuth`:
+
+```ts
+import { createBrowserClient } from '@supabase/ssr'
+import { createSupabaseAuth } from '@doscientos/auth-supabase'
+
+const supabase = createBrowserClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+)
+export const auth = createSupabaseAuth(supabase)
+```
+
+On the server, wrap the request-scoped SSR client:
+
+```ts
+import { createSupabaseServerAuth } from '@doscientos/auth-supabase/server'
+
+const auth = createSupabaseServerAuth(serverSupabaseClient)
+const user = await auth.getUser()
+const token = await auth.getAccessToken()
+```
+
+Use `getUser()` for server-side authorization: it verifies the user with Supabase. `getSession()` and `getAccessToken()` read session storage and must not by themselves establish the identity of a server request. Enforce authorization and tenant isolation in the server and database RLS, not just with `can()`.
+
+### SSR callback: OAuth and password recovery
+
+With PKCE, the callback must exchange the code and persist the resulting cookies. For example, a Next App Router route handler can use the following request-scoped client with `@supabase/ssr` 0.10 or later. Set `APP_ORIGIN` to the trusted public origin of the application, not a value supplied by the request.
+
+```ts
+// app/auth/callback/route.ts
+import { createServerClient } from '@supabase/ssr'
+import { safeNextPath } from '@doscientos/auth-supabase/server'
+import { NextResponse, type NextRequest } from 'next/server'
+
+export async function GET(request: NextRequest) {
+  const origin = process.env.APP_ORIGIN!
+  const response = NextResponse.redirect(new URL('/login?error=auth_callback', origin))
+  response.headers.set('Cache-Control', 'private, no-store')
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+    {
+      cookies: {
+        getAll: () => request.cookies.getAll(),
+        setAll: (items, headers) => {
+          items.forEach(({ name, value, options }) => response.cookies.set(name, value, options))
+          Object.entries(headers).forEach(([name, value]) => response.headers.set(name, value))
+        },
+      },
+    },
+  )
+  const code = request.nextUrl.searchParams.get('code')
+  if (code) {
+    const { error } = await supabase.auth.exchangeCodeForSession(code)
+    if (!error) {
+      const next = safeNextPath(request.nextUrl.searchParams.get('next'))
+      response.headers.set('Location', new URL(next, origin).toString())
+    }
+  }
+  return response
+}
+```
+
+Use this callback as the OAuth redirect and as the recovery redirect, with an internal `next` path to the appropriate screen. PKCE requires the callback to run on the same browser and device that started the flow. Configure allowed redirect URLs in Supabase. Cookie refresh middleware/proxy is still required; consult the SSR setup above for its implementation and cache-header requirements.
 
 ## Common auth API
 
@@ -68,7 +132,7 @@ NEXT_PUBLIC_SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=
 ```
 
-Server-only admin operations need a Supabase secret key (or a legacy `service_role` key). Never prefix an admin credential with `VITE_` or `NEXT_PUBLIC_`. Use the publishable key and the user’s session for normal application requests.
+Server-only admin operations additionally require `SUPABASE_SERVICE_ROLE_KEY`; never prefix it with `VITE_` or `NEXT_PUBLIC_`.
 
 ## Typed roles and permissions
 
@@ -89,7 +153,8 @@ access.can(context, 'members.invite')
 access.require(context, 'billing.manage')
 ```
 
-Invalid roles and permissions fail at compile time and autocomplete works throughout the application. `access.can()` checks role defaults plus explicit grants. The standalone `hasExplicitPermission()` (formerly called `can()`) and `requirePermission()` check only explicit grants. The old standalone name remains as a deprecated alias with unchanged behavior.
+Invalid roles and permissions fail at compile time and autocomplete works throughout the application.
+`access.can()` includes role permissions and explicit permissions. The standalone `hasExplicitPermission()` checks only explicit permissions; the old standalone `can()` name remains available but is deprecated. Neither check replaces server-side authorization or RLS.
 
 ## Single company and Menoslios multi-company
 
@@ -104,9 +169,9 @@ const access = createSupabaseOrganizationAccess<Role, Permission>(supabase, {
 })
 ```
 
-In single mode, passing `organizationId` requires `organizationIdColumn` so the adapter can filter by the real company ID in the database. Omitting the column is reserved for genuinely single-company tables without an organization column; those use the synthetic ID `default`.
+Menoslios uses `mode: 'multi'` and calls `listMemberships()` / `getMembership(companyId)`. Normal applications use one organization and never need an organization switcher.
 
-Menos Líos uses `mode: 'multi'` and must specify `organizationIdColumn`. Use `listMemberships()` to populate the switcher, then pass the selected ID to `getMembership(companyId)` or `getContext(companyId)`. Without a selection, or if the matching rows are ambiguous, the adapter returns `null` rather than inferring access. Do not pass a fixed `organizationId` when constructing a multi-company adapter.
+In multi mode, `organizationIdColumn` is required and `getMembership()` / `getContext()` require an organization ID (or a configured default). With an organization column, IDs always come from the actual row; in single mode a configured `organizationId` also filters the query. For a genuinely single-organization table without an organization column, `organizationId` is a synthetic identifier. Ambiguous or duplicate matches and missing roles are rejected instead of selecting or granting a role arbitrarily. The database should also enforce a unique active membership per user and organization.
 
 ## Server-only invitations
 

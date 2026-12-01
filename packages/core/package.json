@@ -3,9 +3,16 @@
   "version": "0.1.0",
   "description": "Provider-neutral authentication and authorization contracts for Doscientos products.",
   "license": "SEE LICENSE IN LICENSE",
-  "repository": { "type": "git", "url": "https://github.com/doscientos-es/auth" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/doscientos-es/auth"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "type": "module",
-  "files": ["dist", "README.md"],
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -16,10 +23,15 @@
       "require": "./dist/index.cjs"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsup",
     "typecheck": "tsc --noEmit"
   },
-  "publishConfig": { "access": "public" },
-  "devDependencies": { "tsup": "^8.3.0", "typescript": "^5.7.0" }
+  "devDependencies": {
+    "tsup": "^8.3.0",
+    "typescript": "^5.7.0"
+  }
 }

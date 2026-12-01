@@ -1,10 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+
 import { createSupabaseAuth, type SupabaseAuthOptions } from './index.js'
 
 export type InvitationOptions = { redirectTo: string; data?: Record<string, unknown> }
 
 /** Accepts a framework-specific SSR client (Next, TanStack server, API route or Edge Function). */
-export function createSupabaseServerAuth(client: SupabaseClient, options: SupabaseAuthOptions = {}) {
+export function createSupabaseServerAuth(
+  client: SupabaseClient,
+  options: SupabaseAuthOptions = {},
+) {
   return createSupabaseAuth(client, options)
 }
 
@@ -28,22 +32,16 @@ export function createSupabaseAdminAuth(adminClient: SupabaseClient) {
   }
 }
 
-const pathVerificationOrigin = 'https://auth-path.invalid'
-
-/** Accepts a root-relative path in either argument, never an external URL. */
 export function safeNextPath(raw: string | null | undefined, fallback = '/'): string {
-  return internalPath(raw) ?? internalPath(fallback) ?? '/'
-}
-
-function internalPath(raw: string | null | undefined): string | null {
-  if (!raw?.startsWith('/') || raw.startsWith('//')) return null
-  // Refuse control characters before URL parsing, which can silently strip them.
-  if (Array.from(raw).some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127)) return null
-  try {
-    const url = new URL(raw, pathVerificationOrigin)
-    if (url.origin !== pathVerificationOrigin || url.pathname.startsWith('//')) return null
-    return `${url.pathname}${url.search}${url.hash}`
-  } catch {
-    return null
+  const isSafe = (path: string | null | undefined): path is string => {
+    if (
+      !path ||
+      !path.startsWith('/') ||
+      path.startsWith('//') ||
+      /[\u0000-\u001f\u007f\\]/.test(path)
+    )
+      return false
+    return new URL(path, 'https://auth.invalid').origin === 'https://auth.invalid'
   }
+  return isSafe(raw) ? raw : isSafe(fallback) ? fallback : '/'
 }

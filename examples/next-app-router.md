@@ -110,9 +110,12 @@ export async function GET(request: NextRequest) {
   const { auth } = createRequestAuth(request, response)
   const user = await auth.getUser()
   if (!user) {
-    return NextResponse.json({ signedIn: false }, {
-      status: 401, headers: { 'Cache-Control': 'private, no-store' },
-    })
+    // Preserve cache instructions and any refreshed or cleared session cookies.
+    const headers = new Headers(response.headers)
+    headers.delete('Set-Cookie')
+    const denied = NextResponse.json({ signedIn: false }, { status: 401, headers })
+    for (const cookie of response.cookies.getAll()) denied.cookies.set(cookie)
+    return denied
   }
   // For organization data, check access for the requested company and use RLS.
   return response

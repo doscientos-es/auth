@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { createSupabaseAuth, type SupabaseAuthOptions } from './index.js'
+import { createSupabaseAuth, type SupabaseAuthOptions } from './auth.js'
 
 export type SupabaseBrowserConfig = {
   url: string

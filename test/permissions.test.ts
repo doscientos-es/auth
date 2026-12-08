@@ -1,9 +1,7 @@
 import {
   AuthorizationError,
-  can,
   defineAccessControl,
   hasExplicitPermission,
-  requirePermission,
 } from '@doscientos/auth-core'
 import { describe, expect, it } from 'vitest'
 
@@ -26,11 +24,10 @@ describe('permissions', () => {
     expect(() => access.require(context, 'clients.read')).toThrow(AuthorizationError)
   })
 
-  it('distinguishes explicit permissions from role permissions without breaking the old helper', () => {
+  it('distinguishes explicit permissions from role permissions', () => {
     expect(access.can(context, 'members.read')).toBe(true)
     expect(hasExplicitPermission(context, 'members.read')).toBe(false)
-    expect(can(context, 'members.read')).toBe(false)
-    expect(() => requirePermission(context, 'members.read')).toThrow(AuthorizationError)
+    expect(() => access.require(context, 'members.read')).not.toThrow()
     expect(
       hasExplicitPermission({ ...context, permissions: ['clients.read'] }, 'clients.read'),
     ).toBe(true)

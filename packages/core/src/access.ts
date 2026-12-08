@@ -48,14 +48,3 @@ export function hasExplicitPermission<TRole extends string, TPermission extends 
 ): boolean {
   return Boolean(context?.permissions.includes(permission))
 }
-
-/** @deprecated Use hasExplicitPermission, or defineAccessControl(...).can to include role permissions. */
-export const can = hasExplicitPermission
-
-/** Requires an explicit permission; it does not apply permissions granted by a role. */
-export function requirePermission<TRole extends string, TPermission extends string>(
-  context: AccessContext<TRole, TPermission> | null | undefined,
-  permission: TPermission,
-): void {
-  if (!hasExplicitPermission(context, permission)) throw new AuthorizationError(permission)
-}

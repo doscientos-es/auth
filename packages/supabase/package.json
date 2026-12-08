@@ -1,6 +1,6 @@
 {
   "name": "@doscientos/auth-supabase",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Supabase adapter for @doscientos/auth-core.",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

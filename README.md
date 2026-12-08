@@ -29,7 +29,7 @@ This factory stores sessions in browser storage. Do not combine it with a cookie
 
 For SSR, use `@supabase/ssr` on **both** sides so the browser and server share the session through cookies. The application owns cookie handling and refresh; see the [Supabase SSR setup](https://supabase.com/docs/guides/auth/server-side/creating-a-client) for the framework-specific server client and refresh middleware/proxy. Create a server client per request, never a global user-specific server client.
 
-See the [Next.js App Router example](./examples/next-app-router.md) for a complete login, recovery, and protected route flow. In a Next client component, wrap the browser client rather than using `createSupabaseBrowserAuth`:
+See the [Next.js App Router example](./examples/next-app-router.md) for a complete login, recovery, and protected route flow, and the [TanStack Start example](./examples/tanstack-start.md) for server functions with a per-request client. In a Next client component, wrap the browser client rather than using `createSupabaseBrowserAuth`:
 
 ```ts
 import { createBrowserClient } from '@supabase/ssr'
@@ -48,11 +48,30 @@ On the server, wrap the request-scoped SSR client:
 import { createSupabaseServerAuth } from '@doscientos/auth-supabase/server'
 
 const auth = createSupabaseServerAuth(serverSupabaseClient)
-const user = await auth.getUser()
-const token = await auth.getAccessToken()
+const user = await auth.requireUser()
 ```
 
-Use `getUser()` for server-side authorization: it verifies the user with Supabase. `getSession()` and `getAccessToken()` read session storage and must not by themselves establish the identity of a server request. Enforce authorization and tenant isolation in the server and database RLS, not just with `can()`.
+`requireUser()` verifies the user with Supabase (`client.auth.getUser()`) and throws `AuthError('unauthenticated')` when there is none. It is the only server helper that establishes identity: `getUser()` returns `null` instead of throwing, and `getSession()` / `getAccessToken()` read session storage and must not by themselves establish the identity of a server request. For sensitive operations use `await auth.requireAal2()`, which additionally requires assurance level AAL2 and throws `AuthError('forbidden')` otherwise.
+
+When the client sends its access token in an `Authorization: Bearer` header instead of cookies (SACMA's server functions), pass that token: `await auth.requireUser(token)`. It verifies that exact token with Supabase Auth.
+
+To verify the user and their membership in one step, use `requireContext()`:
+
+```ts
+import { createSupabaseOrganizationAccess } from '@doscientos/auth-supabase'
+import { createSupabaseServerAuth, requireContext } from '@doscientos/auth-supabase/server'
+
+const auth = createSupabaseServerAuth(serverSupabaseClient)
+const orgAccess = createSupabaseOrganizationAccess(serverSupabaseClient, {
+  mode: 'multi',
+  organizationIdColumn: 'company_id',
+})
+const { user, context } = await requireContext(auth, orgAccess, companyId)
+```
+
+It throws `AuthError('unauthenticated')` without a verified user and `AuthError('forbidden')` when the user has no active membership in that organization. It only works with request-scoped cookie SSR clients; token-header clients verify identity with `requireUser(token)` and load membership through their own user-scoped (RLS) client, as SACMA does today.
+
+Enforce authorization and tenant isolation in the server and database RLS, not just with `access.can()`.
 
 ### SSR callback: OAuth and password recovery
 
@@ -154,7 +173,7 @@ access.require(context, 'billing.manage')
 ```
 
 Invalid roles and permissions fail at compile time and autocomplete works throughout the application.
-`access.can()` includes role permissions and explicit permissions. The standalone `hasExplicitPermission()` checks only explicit permissions; the old standalone `can()` name remains available but is deprecated. Neither check replaces server-side authorization or RLS.
+`access.can()` includes role permissions and explicit permissions. The standalone `hasExplicitPermission()` checks only explicit permissions. Neither check replaces server-side authorization or RLS. There is no standalone `can()` or `requirePermission()` helper: use `access.can()` / `access.require()` from the object returned by `defineAccessControl()`, or `hasExplicitPermission()` when you explicitly need only the permissions stored on the membership.
 
 ## Single company and Menoslios multi-company
 
@@ -169,11 +188,13 @@ const access = createSupabaseOrganizationAccess<Role, Permission>(supabase, {
 })
 ```
 
-Menoslios uses `mode: 'multi'` and calls `listMemberships()` / `getMembership(companyId)`. Normal applications use one organization and never need an organization switcher.
+Multi-company apps use `mode: 'multi'` and call `listMemberships()` / `getMembership(companyId)`. Normal applications use one organization and never need an organization switcher.
 
 In multi mode, `organizationIdColumn` is required and `getMembership()` / `getContext()` require an organization ID (or a configured default). With an organization column, IDs always come from the actual row; in single mode a configured `organizationId` also filters the query. For a genuinely single-organization table without an organization column, `organizationId` is a synthetic identifier. Ambiguous or duplicate matches and missing roles are rejected instead of selecting or granting a role arbitrarily. The database should also enforce a unique active membership per user and organization.
 
-## Server-only invitations
+Only active memberships grant access. `listMemberships()` and `getMembership()` filter `status = 'active'` in the query, and a row that reaches normalization with a missing, unknown or non-active status is rejected: an invited, suspended or removed member never receives an access context. Listing pending invites is an admin operation with a service-role client, not a job for this provider. The membership table must therefore carry a valid `status` column (`active` | `invited` | `suspended` | `removed`); a row without one is an error, not an active membership.
+
+## Server-only admin operations
 
 ```ts
 import { createSupabaseAdminAuth } from '@doscientos/auth-supabase/server'
@@ -181,6 +202,25 @@ import { createSupabaseAdminAuth } from '@doscientos/auth-supabase/server'
 const admin = createSupabaseAdminAuth(serviceRoleClient)
 await admin.inviteUser(email, { redirectTo: `${appUrl}/auth/callback?next=/accept-invite` })
 ```
+
+Admin errors are `AuthError` with the operation (`admin_invite_user`, `admin_get_user`, `admin_delete_user`), so callers can branch on `code` instead of parsing Supabase messages.
+
+Deleting a user requires an explicit confirmation and deletes nothing without it:
+
+```ts
+await admin.deleteUser(userId, { confirm: true })
+```
+
+## Migrating to 0.2.0
+
+Breaking changes, all documented here so the upgrade has no surprises:
+
+- **Removed `can` and `requirePermission` from `@doscientos/auth-core`.** They only checked explicit permissions, while `defineAccessControl(...).can()` also applies role permissions — two helpers named `can` with different meanings. Replace `can(context, permission)` with `hasExplicitPermission(context, permission)` (explicit permissions only) or with `access.can(context, permission)` (role + explicit). Replace `requirePermission(context, permission)` with `access.require(context, permission)`. Verified by code search: no repository in the organization imports these helpers from the library (the `requirePermission` functions in backoffice and sacma-plataforma are local to those apps).
+- **`deleteUser` requires `{ confirm: true }`.** `await admin.deleteUser(userId)` no longer compiles and throws at runtime without confirmation. The one known caller, `sacma-plataforma/src/features/members/api/invite-member.ts` (rollback after a failed role insert), must change to `await adminAuth.deleteUser(invited.id, { confirm: true })` when it upgrades to 0.2.0. SACMA pins `^0.1.0`, so it is not affected until it upgrades.
+- **Membership status is validated strictly.** Rows without a valid `status` are rejected instead of being treated as active. Tables used with this provider must have a `status` column.
+- **Membership query errors are `AuthError`.** `read_memberships` failures now surface as `AuthError('provider_error')` with the provider error in `cause`, like every other operation in the library.
+
+New in 0.2.0: `requireUser()` / `requireAal2()` on server auth, `requireContext()` for user + membership in one step, and the TanStack Start example. The public API is otherwise unchanged.
 
 ## Development
 
@@ -191,4 +231,4 @@ pnpm quality
 
 ## Release
 
-Create a tag such as `v0.1.0` after updating both package versions. GitHub Actions runs the quality checks, packs both workspaces, and publishes them to npm with OIDC Trusted Publishing. No npm token is stored in GitHub.
+Create a tag such as `v0.2.0` after updating both package versions. GitHub Actions runs the quality checks, packs both workspaces, and publishes them to npm with OIDC Trusted Publishing. No npm token is stored in GitHub.

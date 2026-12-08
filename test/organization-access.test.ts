@@ -138,3 +138,83 @@ describe('organization access', () => {
     await expect(access.listMemberships()).resolves.toMatchObject([{ organizationId: 'company-a' }])
   })
 })
+
+/**
+ * Mock that ignores the query's `status = 'active'` filter: it returns every row
+ * for the current user, as a read that bypassed the filter would (custom status
+ * column, RLS change). Normalization must still refuse non-active rows instead
+ * of treating them as access.
+ */
+function mockClientWithoutStatusFilter(rows: Row[], userId = 'user-1') {
+  const query = {
+    select: vi.fn(() => query),
+    eq: vi.fn(() => query),
+    then: (resolve: (value: { data: Row[]; error: null }) => unknown) =>
+      Promise.resolve({
+        data: rows.filter((row) => row['user_id'] === userId),
+        error: null,
+      }).then(resolve),
+  }
+  return {
+    client: {
+      auth: { getUser: vi.fn(async () => ({ data: { user: { id: userId } }, error: null })) },
+      from: vi.fn(() => query),
+    },
+  }
+}
+
+describe('organization access without a status filter', () => {
+  const accessFor = (client: unknown) =>
+    createSupabaseOrganizationAccess(client as never, {
+      mode: 'multi',
+      organizationIdColumn: 'company_id',
+    })
+
+  it('rejects memberships with a missing status instead of assuming active', async () => {
+    const { client } = mockClientWithoutStatusFilter([
+      { ...member('company-a'), status: null },
+    ])
+    await expect(accessFor(client).listMemberships()).rejects.toThrow('estado válido')
+  })
+
+  it('rejects memberships with an unknown status', async () => {
+    const { client } = mockClientWithoutStatusFilter([
+      { ...member('company-a'), status: 'bogus' },
+    ])
+    await expect(accessFor(client).listMemberships()).rejects.toThrow('estado válido')
+  })
+
+  it('rejects suspended memberships that reach normalization', async () => {
+    const { client } = mockClientWithoutStatusFilter([
+      { ...member('company-a'), status: 'suspended' },
+    ])
+    await expect(accessFor(client).listMemberships()).rejects.toThrow('no está activa')
+  })
+
+  it('rejects invited memberships that reach normalization', async () => {
+    const { client } = mockClientWithoutStatusFilter([
+      { ...member('company-a'), status: 'invited' },
+    ])
+    await expect(accessFor(client).listMemberships()).rejects.toThrow('no está activa')
+  })
+
+  it('surfaces membership query errors as AuthError', async () => {
+    const queryError = { message: 'boom' }
+    const query = {
+      select: vi.fn(() => query),
+      eq: vi.fn(() => query),
+      then: (resolve: (value: { data: null; error: unknown }) => unknown) =>
+        Promise.resolve({ data: null, error: queryError }).then(resolve),
+    }
+    const client = {
+      auth: { getUser: vi.fn(async () => ({ data: { user: { id: 'user-1' } }, error: null })) },
+      from: vi.fn(() => query),
+    }
+    await expect(accessFor(client).listMemberships()).rejects.toMatchObject({
+      name: 'AuthError',
+      code: 'provider_error',
+      operation: 'read_memberships',
+      cause: queryError,
+    })
+  })
+})

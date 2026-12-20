@@ -232,3 +232,8 @@ pnpm quality
 ## Release
 
 Create a tag such as `v0.2.0` after updating both package versions. GitHub Actions runs the quality checks, packs both workspaces, and publishes them to npm with OIDC Trusted Publishing. No npm token is stored in GitHub.
+
+## License
+
+[Proprietary software](./LICENSE). Public access to the source does not grant
+permission to use it. Request prior written permission at [dev@doscientos.es](mailto:dev@doscientos.es).

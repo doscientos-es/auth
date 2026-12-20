@@ -30,3 +30,7 @@ const session = await auth.verifyOtp?.({ email, token, type: 'email' })
 ```
 
 The adapter exposes TOTP and phone MFA through `auth.mfa`: enroll a factor, verify its challenge, then check `getAssurance()` when the application needs to enforce AAL2. Keep enrollment policy, recovery UX and authorization requirements in the application. Errors use `AuthError`; inspect `code` and `operation`, and keep `cause` out of user-facing messages.
+
+## License
+
+[Proprietary software](./LICENSE). To use the package, request prior written permission at [dev@doscientos.es](mailto:dev@doscientos.es).
